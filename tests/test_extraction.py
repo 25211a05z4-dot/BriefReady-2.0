@@ -1,5 +1,7 @@
 """Tests for requirement extraction accuracy, evidence traceability, and edge cases."""
 
+import pytest
+
 from app.analyzer import analyze_request
 from app.config import Settings
 from app.models import AnalyzeRequestInput
@@ -247,3 +249,223 @@ def test_case_d_natural_phrasing_distinct_requirements():
         assert req_by_name[name].classification == "Confirmed"
         assert req_by_name[name].evidence is not None
         assert req_by_name[name].evidence.lower() in res.original_request.lower()
+
+
+def test_request_status_progress_phrasings_produce_one_requirement():
+    raw = (
+        "Customers should be able to check request status, see progress, "
+        "and follow the progress of submissions."
+    )
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    matches = [r for r in res.requirements if r.name in ("Request Status Tracking", "Status Updates & Tracking")]
+
+    assert len(matches) == 1
+    assert matches[0].name == "Request Status Tracking"
+    assert matches[0].classification == "Confirmed"
+    assert matches[0].evidence == raw
+    assert matches[0].evidence in res.original_request
+
+
+def test_request_management_phrasings_do_not_duplicate_requirements():
+    raw = (
+        "Staff need to manage customers and their requests, oversee customer requests, "
+        "and handle client submissions."
+    )
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    req_by_name = {r.name: r for r in res.requirements}
+
+    assert "Customer Management" in req_by_name
+    assert "Request Management" in req_by_name
+    request_management = req_by_name["Request Management"]
+    assert request_management.classification == "Confirmed"
+    assert request_management.evidence == raw
+    assert request_management.evidence in res.original_request
+    assert sum(r.name == "Request Management" for r in res.requirements) == 1
+
+
+def test_admin_dashboard_is_not_duplicated_as_a_generic_page():
+    admin_only = analyze_request(
+        AnalyzeRequestInput(raw_request="We need an admin dashboard for staff."),
+        settings=OFFLINE_SETTINGS,
+    )
+    admin_only_names = [req.name for req in admin_only.requirements]
+    assert admin_only_names.count("Admin Dashboard") == 1
+    assert "Pages & Screens" not in admin_only_names
+
+    with_other_pages = analyze_request(
+        AnalyzeRequestInput(
+            raw_request="The portal should include Home and Contact pages, plus an admin dashboard."
+        ),
+        settings=OFFLINE_SETTINGS,
+    )
+    req_by_name = {req.name: req for req in with_other_pages.requirements}
+    assert req_by_name["Pages & Screens"].description == "Requested pages/screens: Home, Contact."
+    assert req_by_name["Admin Dashboard"].classification == "Confirmed"
+
+
+def test_customer_portal_live_regression_requirements_and_clarifications():
+    raw = (
+        "Hi, we need a customer portal for our consulting business. Customers should be able to log in, "
+        "upload documents, check the status of their requests and receive updates. We also want an admin "
+        "dashboard where our internal administration team can manage customers and their requests. It "
+        "would be great if the portal could connect with our existing CRM, but we haven't decided how "
+        "that should work yet. The portal should have a clean, modern design and be easy for everyone "
+        "to use. We need it to be secure and fast. Our team will provide the branding assets and sample "
+        "documents. The budget is approximately $25,000. We would like to launch by December 15, 2026. "
+        "We are still discussing whether customers should receive email notifications or SMS "
+        "notifications. Please identify anything else we need to decide."
+    )
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    req_by_name = {r.name: r for r in res.requirements}
+
+    required_categories = {
+        "Customer Login": "Functional Features",
+        "Document Upload": "Functional Features",
+        "Request Status Tracking": "Functional Features",
+        "Customer Updates": "Functional Features",
+        "Notifications": "Functional Features",
+        "Notification Channel": "Functional Features",
+        "Admin Dashboard": "Pages & Screens",
+        "Customer Management": "Functional Features",
+        "Request Management": "Functional Features",
+        "CRM Integration": "Integrations",
+        "Usability": "Design",
+        "Security": "Technical",
+        "Performance": "Technical",
+    }
+    for name, category in required_categories.items():
+        assert name in req_by_name
+        assert req_by_name[name].category == category
+        assert req_by_name[name].evidence in raw
+    assert len(res.brief_sections) == 16
+    assert not any(name in req_by_name for name in ("Dashboard", "Status Updates & Tracking"))
+    assert all(
+        sum(req.name == name for req in res.requirements) == 1
+        for name in required_categories
+    )
+
+    assert req_by_name["CRM Integration"].classification == "Unclear"
+    assert req_by_name["Customer Updates"].classification == "Confirmed"
+    assert req_by_name["Notifications"].classification == "Confirmed"
+    assert req_by_name["Notification Channel"].classification == "Unclear"
+    assert req_by_name["Usability"].classification == "Confirmed"
+    assert req_by_name["Security"].classification == "Confirmed"
+    assert req_by_name["Performance"].classification == "Confirmed"
+
+    budget = req_by_name["Project Budget"]
+    assert budget.classification == "Unclear"
+    assert "approximate" in budget.description.lower()
+    assert "fixed" not in budget.description.lower()
+    assert "$25,000" in budget.description
+    assert "December 15, 2026" in req_by_name["Project Deadline"].description
+
+    question_texts = [question.question.lower() for question in res.questions]
+    assert any("project or brand name" in question for question in question_texts)
+    assert any("acceptance criteria" in question for question in question_texts)
+    assert any("crm provider" in question and "workflows" in question for question in question_texts)
+    assert any("notification channel" in question for question in question_texts)
+    assert any("security or privacy requirements" in question for question in question_texts)
+    assert any("performance expectations" in question for question in question_texts)
+    assert not any("target launch date" in question for question in question_texts)
+
+
+def test_additional_status_management_and_performance_paraphrases():
+    raw = (
+        "Applicants can check the status of their applications. Operations staff will oversee client "
+        "submissions. The website should load quickly."
+    )
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    req_by_name = {req.name: req for req in res.requirements}
+
+    assert req_by_name["Request Status Tracking"].classification == "Confirmed"
+    assert req_by_name["Request Status Tracking"].evidence == raw.split(". ")[0] + "."
+    assert req_by_name["Request Management"].classification == "Confirmed"
+    assert req_by_name["Request Management"].evidence == raw.split(". ")[1] + "."
+    assert req_by_name["Performance"].classification == "Confirmed"
+    assert req_by_name["Performance"].evidence == raw.split(". ")[2]
+
+
+@pytest.mark.parametrize(
+    ("raw", "name", "category", "section_id", "checklist_title"),
+    [
+        (
+            "The portal should be easy for everyone to use.",
+            "Usability",
+            "Design",
+            "sec-design",
+            "Implement Usability",
+        ),
+        (
+            "The portal should be straightforward for customers and staff.",
+            "Usability",
+            "Design",
+            "sec-design",
+            "Implement Usability",
+        ),
+        (
+            "The portal must protect customer information.",
+            "Security",
+            "Technical",
+            "sec-technical",
+            "Implement Security",
+        ),
+        (
+            "Keep uploaded documents confidential.",
+            "Security",
+            "Technical",
+            "sec-technical",
+            "Implement Security",
+        ),
+        (
+            "Pages should load without long delays.",
+            "Performance",
+            "Technical",
+            "sec-technical",
+            "Implement Performance",
+        ),
+        (
+            "The portal should respond quickly.",
+            "Performance",
+            "Technical",
+            "sec-technical",
+            "Implement Performance",
+        ),
+    ],
+)
+def test_quality_requirements_preserve_evidence_and_appear_in_brief_and_checklist(
+    raw, name, category, section_id, checklist_title
+):
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    req = next(r for r in res.requirements if r.name == name)
+
+    assert req.category == category
+    assert req.classification == "Confirmed"
+    assert req.evidence == raw
+    assert req.evidence in res.original_request
+
+    section = next(s for s in res.brief_sections if s.id == section_id)
+    assert name in section.content
+    assert any(item.title == checklist_title and item.status == "Confirmed" for item in res.checklist)
+
+    questions = [q for q in res.questions if name.lower() in q.question.lower()]
+    assert len(questions) == 1
+    assert questions[0].target_requirement_ids == [req.id]
+
+
+@pytest.mark.parametrize(
+    ("raw", "name", "category"),
+    [
+        ("Maybe the portal should be easy for everyone to use.", "Usability", "Design"),
+        ("We might want to protect customer information.", "Security", "Technical"),
+        ("The portal could respond quickly.", "Performance", "Technical"),
+    ],
+)
+def test_tentative_quality_expectations_remain_unclear(raw, name, category):
+    res = analyze_request(AnalyzeRequestInput(raw_request=raw), settings=OFFLINE_SETTINGS)
+    req = next(r for r in res.requirements if r.name == name)
+
+    assert req.category == category
+    assert req.classification == "Unclear"
+    assert req.evidence == raw
+    assert req.evidence in res.original_request
+    assert req.related_question_id is not None

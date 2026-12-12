@@ -43,7 +43,10 @@ def _verify_evidence_substring(raw_request: str, candidate: Optional[str]) -> Op
     norm_raw = re.sub(r"\s+", " ", raw_request)
     norm_cand = re.sub(r"\s+", " ", cleaned)
     if norm_cand.lower() in norm_raw.lower():
-        return cleaned
+        whitespace_pattern = r"\s+".join(re.escape(part) for part in cleaned.split())
+        match = re.search(whitespace_pattern, raw_request, flags=re.IGNORECASE)
+        if match:
+            return match.group(0)
 
     return None
 
@@ -99,15 +102,43 @@ def _apply_accuracy_guards(
                 dec.selected_option = None
                 dec.explanation = "Multiple or tentative options detected; marked Suggested until confirmed."
 
-    # Preserve unresolved/suggested Notification Channel decision if Gemini omitted it
+    # Preserve unresolved/suggested integration and notification decisions if Gemini omitted them.
     if not any("notification" in d.topic.lower() for d in payload.decisions):
         for off_dec in offline_payload.decisions:
             if "notification" in off_dec.topic.lower() and off_dec.status in ("Suggested", "Unresolved"):
                 payload.decisions.append(off_dec)
+    for off_dec in offline_payload.decisions:
+        if "crm" not in off_dec.topic.lower():
+            continue
+        crm_decisions = [d for d in payload.decisions if "crm" in d.topic.lower()]
+        if not crm_decisions:
+            payload.decisions.append(off_dec)
+        elif off_dec.status == "Unresolved" and any(d.status == "Selected" for d in crm_decisions):
+            payload.decisions = [d for d in payload.decisions if "crm" not in d.topic.lower()]
+            payload.decisions.append(off_dec)
 
     # 3. Merge critical explicit deterministic catches if AI missed them
     existing_names = {r.name.lower() for r in payload.requirements}
     existing_cats = {r.category.lower() for r in payload.requirements}
+    deterministic_requirement_aliases = {
+        "customer login": {"customer login", "user authentication"},
+        "document upload": {"document upload"},
+        "request status tracking": {
+            "request status tracking",
+            "status updates & tracking",
+        },
+        "customer updates": {"customer updates"},
+        "notifications": {"notifications"},
+        "notification channel": {"notification channel"},
+        "admin dashboard": {"admin dashboard"},
+        "customer management": {"customer management"},
+        "request management": {"request management"},
+        "crm integration": {"crm integration"},
+        "usability": {"usability"},
+        "security": {"security"},
+        "performance": {"performance"},
+        "project deadline": {"project deadline"},
+    }
 
     for off_req in offline_payload.requirements:
         off_cat = off_req.category.lower()
@@ -132,10 +163,29 @@ def _apply_accuracy_guards(
                     for r in budget_reqs:
                         if r.classification == "Confirmed":
                             r.classification = "Unclear"
-                            r.explanation = (
-                                (r.explanation + " ").strip()
-                                + " Approximate budget wording detected; final approved budget remains to be confirmed."
-                            )
+                        r.description = off_req.description
+                        r.evidence = off_req.evidence
+                        r.explanation = off_req.explanation
+        elif off_req.name.lower() in deterministic_requirement_aliases and off_req.evidence:
+            aliases = deterministic_requirement_aliases[off_req.name.lower()]
+            matches = [r for r in payload.requirements if r.name.lower() in aliases]
+            if matches:
+                requirement = matches[0]
+                requirement.name = off_req.name
+                requirement.category = off_req.category
+                requirement.description = off_req.description
+                requirement.classification = off_req.classification
+                requirement.evidence = off_req.evidence
+                requirement.explanation = off_req.explanation
+                if len(matches) > 1:
+                    duplicates = matches[1:]
+                    payload.requirements = [
+                        r for r in payload.requirements if all(r is not duplicate for duplicate in duplicates)
+                    ]
+                warnings.append(f"Deterministic guard verified {off_req.name} against the original request.")
+            else:
+                payload.requirements.append(off_req)
+                warnings.append(f"Deterministic guard preserved explicit {off_req.name} from the request.")
         elif off_req.classification == "Confirmed" and off_cat in (
             "timeline",
             "client responsibilities",
@@ -149,6 +199,28 @@ def _apply_accuracy_guards(
             if role_words and not any(w in hay_all for w in role_words):
                 payload.requirements.append(off_req)
                 warnings.append(f"Deterministic guard preserved user group '{off_req.name}' from request.")
+
+    critical_question_topics = {
+        "crm integration",
+        "crm provider",
+        "notification channel",
+        "usability",
+        "security",
+        "performance",
+        "project name",
+        "acceptance criteria",
+    }
+    for off_question in offline_payload.questions:
+        question_topics = {topic.lower() for topic in off_question.related_topics}
+        critical_topics = question_topics & critical_question_topics
+        if not critical_topics:
+            continue
+        existing_topics = [
+            {topic.lower() for topic in question.related_topics}
+            for question in payload.questions
+        ]
+        if not any(critical_topics & existing for existing in existing_topics):
+            payload.questions.append(off_question)
 
     # Ensure Project Name isn't lost if explicitly present
     if (not payload.project_name or payload.project_name == "To be confirmed") and offline_payload.project_name != "To be confirmed":
@@ -256,12 +328,33 @@ def analyze_request(
     questions: list[ClarificationQuestion] = []
     for idx, q in enumerate(extraction.questions, start=1):
         qid = f"q-{idx}"
+        normalized_topics = {
+            re.sub(r"[^a-z0-9]+", " ", topic.lower()).strip()
+            for topic in q.related_topics
+        }
         topic_tokens = [t.lower() for t in q.related_topics] + [
             w for w in re.findall(r"[a-zA-Z]{4,}", q.question.lower())
         ]
+        direct_requirements = [
+            req
+            for req in requirements
+            if re.sub(r"[^a-z0-9]+", " ", req.name.lower()).strip() in normalized_topics
+        ]
         target_req_ids: list[str] = []
-        for req in requirements:
-            if req.classification in ("Unclear", "Missing"):
+        quality_topics = {
+            topic.lower()
+            for topic in q.related_topics
+            if topic.lower() in ("usability", "security", "performance")
+        }
+        req_candidates = direct_requirements or requirements
+        for req in req_candidates:
+            if quality_topics and req.name.lower() not in quality_topics:
+                continue
+            if req.classification in ("Unclear", "Missing") or req.name in (
+                "Usability",
+                "Security",
+                "Performance",
+            ):
                 hay = f"{req.name} {req.category} {req.description}".lower()
                 if any(tok in hay for tok in topic_tokens):
                     target_req_ids.append(req.id)
@@ -269,7 +362,17 @@ def analyze_request(
                         req.related_question_id = qid
 
         target_dec_ids: list[str] = []
-        for dec in decisions:
+        direct_decisions = [
+            dec
+            for dec in decisions
+            if any(
+                topic in re.sub(r"[^a-z0-9]+", " ", dec.topic.lower()).strip()
+                or re.sub(r"[^a-z0-9]+", " ", dec.topic.lower()).strip() in topic
+                for topic in normalized_topics
+            )
+        ]
+        dec_candidates = direct_decisions or ([] if direct_requirements else decisions)
+        for dec in dec_candidates:
             if dec.status in ("Unresolved", "Suggested"):
                 hay = f"{dec.topic} {dec.explanation}".lower()
                 if any(tok in hay for tok in topic_tokens):

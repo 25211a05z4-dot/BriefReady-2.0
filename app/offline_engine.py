@@ -70,14 +70,14 @@ VAGUE_TERM_CATALOG: list[tuple[str, str, str, str]] = [
     (
         "user-friendly",
         "General usability goal without measurable UX criteria or target user workflow constraints.",
-        "Key user journeys, accessibility needs, and onboarding expectations.",
-        "Which user tasks must feel effortless first, and are there specific accessibility or onboarding standards to meet?",
+        "Key user journeys and usability expectations.",
+        "Which user tasks should feel straightforward, and what usability expectations should guide them?",
     ),
     (
         "user friendly",
         "General usability goal without measurable UX criteria or target user workflow constraints.",
-        "Key user journeys and accessibility expectations.",
-        "Which user tasks must feel effortless first, and are there specific accessibility requirements?",
+        "Key user journeys and usability expectations.",
+        "Which user tasks should feel straightforward, and what usability expectations should guide them?",
     ),
     (
         "attractive",
@@ -88,8 +88,8 @@ VAGUE_TERM_CATALOG: list[tuple[str, str, str, str]] = [
     (
         "fast",
         "Performance expectation with no measurable response-time or Core Web Vitals target.",
-        "Expected page load time, traffic volume, or performance benchmarks.",
-        "Are there specific speed targets (e.g., sub-2s page loads) or expected concurrent user counts?",
+        "Expected page-load or response behavior and typical usage levels.",
+        "What page-load or response expectations should apply, and what typical usage level should the application support?",
     ),
     (
         "quickly",
@@ -112,8 +112,8 @@ VAGUE_TERM_CATALOG: list[tuple[str, str, str, str]] = [
     (
         "secure",
         "Broad security goal without specifying authentication, compliance, or data protection rules.",
-        "Required auth method, encryption/compliance rules (e.g., GDPR), and user roles.",
-        "What specific security requirements apply (e.g., login method, role permissions, data compliance)?",
+        "Information to protect and any security or privacy requirements already defined.",
+        "Which information should be protected, and are any specific security or privacy requirements already defined?",
     ),
     (
         "professional",
@@ -130,8 +130,8 @@ VAGUE_TERM_CATALOG: list[tuple[str, str, str, str]] = [
     (
         "easy to use",
         "Subjective usability expectation without concrete workflow or device benchmarks.",
-        "Primary user personas and their technical familiarity.",
-        "Who are the primary users, and which workflow should be optimized for simplicity?",
+        "Primary user groups and the tasks they need to complete.",
+        "Who are the primary users, and which tasks should be especially straightforward for them?",
     ),
     (
         "intuitive",
@@ -331,6 +331,7 @@ def _extract_deadline(raw_request: str, sentences: list[str]) -> Optional[tuple[
 
 
 def _extract_pages(raw_request: str, sentences: list[str]) -> Optional[tuple[list[str], str, bool]]:
+    admin_screen_pattern = r"(?:admin(?:istration)?\s+dashboard|admin\s+panel|administration\s+panel)"
     m = re.search(
         r"(?:should\s+have|include|with|need|pages?\s*(?:are|:))\s+([A-Za-z0-9 ,&/\-]+?)\s+pages?\b",
         raw_request,
@@ -339,6 +340,11 @@ def _extract_pages(raw_request: str, sentences: list[str]) -> Optional[tuple[lis
     if m:
         raw_list = m.group(1)
         items = [p.strip(" .") for p in re.split(r",|\band\b", raw_list) if p.strip(" .")]
+        items = [
+            item
+            for item in items
+            if not re.fullmatch(admin_screen_pattern, item, flags=re.IGNORECASE)
+        ]
         if items:
             ev = _find_sentence_for_match(sentences, m.group(0))
             return items, ev, _has_uncertainty(ev)
@@ -351,8 +357,14 @@ def _extract_pages(raw_request: str, sentences: list[str]) -> Optional[tuple[lis
     )
     if screen_hits:
         dedup = list(dict.fromkeys(s.strip() for s in screen_hits))
-        ev = _find_sentence_for_match(sentences, dedup[0])
-        return dedup, ev, _has_uncertainty(ev)
+        page_screens = [
+            screen
+            for screen in dedup
+            if not re.fullmatch(admin_screen_pattern, screen, flags=re.IGNORECASE)
+        ]
+        if page_screens:
+            ev = _find_sentence_for_match(sentences, page_screens[0])
+            return page_screens, ev, _has_uncertainty(ev)
     return None
 
 
@@ -418,6 +430,61 @@ def _extract_colors_and_design(raw_request: str, sentences: list[str]) -> list[A
             )
         )
     return reqs
+
+
+def _extract_quality_requirements(sentences: list[str]) -> list[AIExtractedRequirement]:
+    """Extract explicit usability, security, and performance expectations."""
+    quality_rules: tuple[tuple[str, str, str, str], ...] = (
+        (
+            "Usability",
+            "Design",
+            r"\b(?:easy\s+for\s+(?:everyone|anyone|all(?:\s+users?)?|customers?|staff|users?)\s+to\s+use|easy\s+to\s+use|straightforward(?:\s+for\s+(?:everyone|anyone|customers?|staff|users?)(?:\s+and\s+(?:customers?|staff|users?))?)?|user[- ]friendly|intuitive(?:\s+to\s+use)?|simple\s+to\s+use)\b",
+            "Specific user tasks and usability criteria are not specified.",
+        ),
+        (
+            "Security",
+            "Technical",
+            r"\b(?:protect(?:s|ed|ing)?\s+(?:customer|client|user|personal|private|sensitive)\s+(?:information|data|details)|keep(?:s|ing)?\s+(?:uploaded\s+)?(?:documents?|files?|information|data)\s+(?:confidential|private|secure)|(?:customer|client|user|personal|sensitive)\s+(?:information|data)\s+(?:must\s+be\s+)?(?:protected|confidential|private)|secure(?:ly)?\s+(?:store|handle|protect)\s+(?:customer|client|user|personal|sensitive)?\s*(?:information|data|documents?|files?)|security|secure)\b",
+            "Specific information scope, access rules, and security or privacy requirements are not specified.",
+        ),
+        (
+            "Performance",
+            "Technical",
+            r"\b(?:(?:(?:pages?|site|website|app|application|system|portal|dashboard|it|the\s+system)\s+)?(?:load|loads|loading|respond|responds|run|runs|perform|performs)\s+(?:quickly|fast|without\s+(?:long|noticeable|significant)\s+delays?)|(?:quick|fast)\s+(?:page\s+)?loads?|(?:quickly|fast)\s+(?:load|loads|respond|responds|run|runs|perform|performs)\b|without\s+(?:long|noticeable|significant)\s+delays?|(?:be|remain|stay|feel)\s+(?:very\s+)?fast\b|(?:and|or)\s+(?:very\s+)?fast\b|(?:fast|quick|responsive)\s+(?:website|site|app|application|system|portal|page|response|performance)\b|low[- ]latency)\b",
+            "Numeric response-time and expected usage targets are not specified.",
+        ),
+    )
+
+    requirements: list[AIExtractedRequirement] = []
+    for name, category, pattern, unspecified_details in quality_rules:
+        for sentence in sentences:
+            match = re.search(pattern, sentence, flags=re.IGNORECASE)
+            if not match:
+                continue
+            clause = _clause_for_match(sentence, match.group(0))
+            uncertain = _has_uncertainty(clause)
+            expectation = re.sub(
+                r"^(?:and|or)\s+",
+                "",
+                match.group(0),
+                flags=re.IGNORECASE,
+            ).strip()
+            requirements.append(
+                AIExtractedRequirement(
+                    name=name,
+                    category=category,
+                    description=f"Requested expectation: {expectation}. {unspecified_details}",
+                    classification="Unclear" if uncertain else "Confirmed",
+                    evidence=sentence,
+                    explanation=(
+                        "The expectation is tentative and needs confirmation."
+                        if uncertain
+                        else "The high-level expectation is explicit; its detailed criteria remain unspecified."
+                    ),
+                )
+            )
+            break
+    return requirements
 
 
 def _extract_client_responsibilities(sentences: list[str]) -> list[AIExtractedRequirement]:
@@ -655,13 +722,13 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
         (r"\b(customer\s+log\s*in|customers?\s+(?:can|should\s+be\s+able\s+to|to)\s+log\s*in|customer\s+sign\s*in|customer\s+authentication|customer\s+accounts?)\b", "Customer Login", "Functional Features", "Customers can sign in to access their accounts.", True, False),
         (r"\b(log\s*in|sign\s*in|sign\s*up|authentication|user\s+accounts?|register)\b", "User Authentication", "Functional Features", "User sign-in/account functionality.", False, True),
         (r"\b(document\s+uploads?|upload(?:ing)?\s+(?:supporting\s+)?documents?|file\s+uploads?|upload\s+files?|attach\s+documents?|submit\s+documents?)\b", "Document Upload", "Functional Features", "Users can upload documents into the application.", False, False),
-        (r"\b(request\s+status\s+tracking|track(?:ing)?\s+(?:their\s+|the\s+)?request\s+status|track(?:ing)?\s+(?:the\s+)?status\s+of\s+(?:their\s+)?requests?|track\s+(?:their\s+)?requests?|request\s+tracking)\b", "Request Status Tracking", "Functional Features", "Customers can track the status of their requests.", True, False),
+        (r"\b(request\s+status\s+tracking|check(?:ing)?\s+(?:(?:the\s+)?status\s+of\s+(?:(?:their|the|customer)\s+)?(?:requests?|submissions?|applications?|cases?)|(?:the\s+)?(?:request|submission|application|case)\s+status)|(?:see|seeing|follow|following|track|tracking|view|viewing|check|checking)\s+(?:(?:the|their)\s+)?(?:progress|status)(?:\s+of\s+(?:(?:their|the|customer)\s+)?(?:requests?|submissions?|applications?|cases?))?|(?:progress|status)\s+of\s+(?:(?:their|the|customer)\s+)?(?:requests?|submissions?|applications?|cases?)|track(?:ing)?\s+(?:their\s+|the\s+)?request\s+status|track(?:ing)?\s+(?:the\s+)?status\s+of\s+(?:their\s+)?requests?|track\s+(?:their\s+)?(?:requests?|submissions?)|request\s+tracking)\b", "Request Status Tracking", "Functional Features", "Customers can check the progress or status of their requests.", True, False),
         (r"\b(status\s+updates?|track\s+status|status\s+tracking|order\s+tracking)\b", "Status Updates & Tracking", "Functional Features", "Users can view status updates.", False, True),
         (r"\b(admin(?:istration)?\s+dashboard|admin\s+panel|administration\s+panel)\b", "Admin Dashboard", "Pages & Screens", "Dedicated dashboard interface for the administration team.", True, False),
         (r"\b(dashboard|analytics\s+view|overview\s+panel)\b", "Dashboard", "Pages & Screens", "Interactive dashboard interface for users.", False, True),
-        (r"\b(customer\s+management|customer(?:s)?\s+and\s+request\s+management|manage\s+customers?|manage\s+customer\s+accounts?|client\s+management|manage\s+clients?)\b", "Customer Management", "Functional Features", "Administrators can view and manage customer accounts and records.", False, False),
-        (r"\b(request\s+management|customer(?:s)?\s+and\s+request\s+management|manage\s+(?:customer\s+)?requests?|manage\s+customers?\s+and\s+requests?|handle\s+(?:customer\s+)?requests?|review\s+(?:and\s+(?:update|manage)\s+)?requests?|manage\s+submissions?)\b", "Request Management", "Functional Features", "Administrators can review, update, and manage submitted requests.", False, False),
-        (r"\b(crm\s+integration|integrate\s+with\s+crm|crm)\b", "CRM Integration", "Integrations", "Integration with a CRM system is requested (provider not yet confirmed if unnamed).", False, False),
+        (r"\b(customer\s+management|customer(?:s)?\s+and\s+request\s+management|manag(?:e|es|ing)\s+customers?|manag(?:e|es|ing)\s+customer\s+accounts?|client\s+management|manag(?:e|es|ing)\s+clients?)\b", "Customer Management", "Functional Features", "Administrators can view and manage customer accounts and records.", False, False),
+        (r"\b(request\s+management|customer(?:s)?\s+and\s+request\s+management|manag(?:e|es|ing)\s+(?:customer\s+)?requests?|manag(?:e|es|ing)\s+customers?\s+and\s+(?:their\s+)?requests?|handle(?:s|d|ing)?\s+(?:customer|client)?\s*(?:requests?|submissions?)|oversee(?:s|ing)?\s+(?:customer|client)?\s*(?:requests?|submissions?)|review(?:s|ing)?\s+(?:and\s+(?:update|manage)\s+)?requests?|manag(?:e|es|ing)\s+submissions?)\b", "Request Management", "Functional Features", "Administrators can review, update, and manage submitted requests.", False, False),
+        (r"\b(crm\s+integration|integrat(?:e|es|ed|ing)\s+(?:with\s+)?(?:our\s+)?(?:existing\s+)?crm|connect(?:s|ed|ing)?\s+(?:with\s+)?(?:our\s+)?(?:existing\s+)?crm|crm)\b", "CRM Integration", "Integrations", "Integration with the requested CRM system; provider and integration behavior are not yet confirmed.", False, False),
         (r"\b(search|filter|filtering|sorting)\b", "Search & Filtering", "Functional Features", "Search and filter functionality.", False, False),
         (r"\b(manage\s+products|inventory\s+management)\b", "Admin Management", "Functional Features", "Administrative product and inventory management capabilities.", False, False),
         (r"\b(payment\s+gateway|payments?|stripe|razorpay|paypal|upi|billing)\b", "Payment Processing", "Integrations", "Online payment processing capability.", False, False),
@@ -691,6 +758,12 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
                     if uncertain
                     else "Explicitly requested in the original client statement."
                 )
+            if name == "Customer Management":
+                base_desc = "The administration team can manage customer records."
+            elif name == "Request Management":
+                base_desc = "The administration team can manage customer requests."
+            elif name == "Customer Updates":
+                base_desc = "Customers can receive the requested updates."
             add_req(name, category, f"{base_desc} (Source: \"{m.group(0)}\")", cls, ev, expl)
 
     # Customer Updates / Notifications vs Notification Channel
@@ -701,6 +774,11 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
     )
     notif_m = re.search(
         r"\b(notifications?|email\s+alerts?|sms\s+alerts?|push\s+notifications?)\b",
+        raw_request,
+        flags=re.IGNORECASE,
+    )
+    requested_notifications_m = re.search(
+        r"\b(?:(?:customers?|clients?|users?)\s+(?:(?:should|can|will|must)\s+|need\s+to\s+|want\s+to\s+)?receive\s+(?:(?:email|sms|push|in[- ]app)\s+)?notifications?|(?:send|provide|deliver)\s+(?:(?:email|sms|push|in[- ]app)\s+)?notifications?\s+to\s+(?:customers?|clients?|users?)|(?:customer|client|user)\s+notifications?\s+(?:are\s+)?(?:needed|required|requested))\b",
         raw_request,
         flags=re.IGNORECASE,
     )
@@ -718,7 +796,7 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
         add_req(
             "Customer Updates",
             "Functional Features",
-            f'Customers receive automated updates and notifications. (Source: "{cust_updates_m.group(0)}")',
+            f'Customers can receive the requested updates. (Source: "{cust_updates_m.group(0)}")',
             "Unclear" if uncertain else "Confirmed",
             ev,
             (
@@ -727,7 +805,34 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
                 else "Explicitly requested that customers receive updates/notifications."
             ),
         )
-    elif notif_m:
+    if requested_notifications_m:
+        ev = _find_sentence_for_match(sentences, requested_notifications_m.group(0))
+        clause = _clause_for_match(ev, requested_notifications_m.group(0))
+        channel_options_under_discussion = bool(
+            _extract_notification_channel([ev])
+            and re.search(r"\b(?:still\s+discussing|discussing\s+whether|deciding\s+between)\b", clause, flags=re.IGNORECASE)
+        )
+        explicitly_tentative = any(
+            marker in clause.lower()
+            for marker in ("maybe", "might", "could", "possibly", "perhaps", "optionally", "optional", "nice to have")
+        )
+        add_req(
+            "Notifications",
+            "Functional Features",
+            "Customers are requested to receive notifications; the delivery channel is a separate decision.",
+            "Unclear" if explicitly_tentative else "Confirmed",
+            ev,
+            (
+                "Mentioned with uncertainty/optional wording; requires client confirmation."
+                if explicitly_tentative
+                else (
+                    "Notification capability is requested; only its delivery channel remains undecided."
+                    if channel_options_under_discussion
+                    else "Notification capability is explicitly requested."
+                )
+            ),
+        )
+    elif not cust_updates_m and notif_m:
         ev = _find_sentence_for_match(sentences, notif_m.group(0))
         clause = _clause_for_match(ev, notif_m.group(0))
         is_channel_only = bool(
@@ -737,19 +842,20 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
                 flags=re.IGNORECASE,
             )
         )
-        uncertain = _has_uncertainty(clause) and not is_channel_only
-        add_req(
-            "Notifications",
-            "Functional Features",
-            f'Automated user notifications or alerts. (Source: "{notif_m.group(0)}")',
-            "Unclear" if uncertain else "Confirmed",
-            ev,
-            (
-                "Mentioned with uncertainty/optional wording; requires client confirmation."
-                if uncertain
-                else "Notification capability requested; delivery channel may still need confirmation."
-            ),
-        )
+        if not is_channel_only:
+            uncertain = _has_uncertainty(clause)
+            add_req(
+                "Notifications",
+                "Functional Features",
+                "Automated user notifications or alerts.",
+                "Unclear" if uncertain else "Confirmed",
+                ev,
+                (
+                    "Mentioned with uncertainty/optional wording; requires client confirmation."
+                    if uncertain
+                    else "Notification capability is explicitly requested; delivery channel may still need confirmation."
+                ),
+            )
 
     channel_info = _extract_notification_channel(sentences)
     if channel_info:
@@ -1052,22 +1158,31 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
             )
         )
     else:
-        requirements.append(
-            AIExtractedRequirement(
-                name="Pages & Screens",
-                category="Pages & Screens",
-                description="Specific pages, screens, or navigation structure are not listed.",
-                classification="Missing",
-                evidence=None,
-                explanation="Page count and screen list directly impact scope and estimate.",
+        has_dedicated_admin_screen = bool(
+            re.search(
+                r"\b(?:admin(?:istration)?\s+dashboard|admin\s+panel|administration\s+panel)\b",
+                raw_request,
+                flags=re.IGNORECASE,
             )
         )
+        if not has_dedicated_admin_screen:
+            requirements.append(
+                AIExtractedRequirement(
+                    name="Pages & Screens",
+                    category="Pages & Screens",
+                    description="Specific pages, screens, or navigation structure are not listed.",
+                    classification="Missing",
+                    evidence=None,
+                    explanation="Page count and screen list directly impact scope and estimate.",
+                )
+            )
 
     # 4. Features, Workflows & Integrations
     requirements.extend(_extract_features_and_workflows(raw_request, sentences))
 
     # 5. Design & Technical Constraints
     requirements.extend(_extract_colors_and_design(raw_request, sentences))
+    requirements.extend(_extract_quality_requirements(sentences))
 
     # 6. Client Responsibilities vs Developer Responsibilities
     client_resps = _extract_client_responsibilities(sentences)
@@ -1229,9 +1344,9 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
             elif "CRM" in dec.topic:
                 add_q(
                     "crm",
-                    "Which CRM platform (e.g., HubSpot, Zoho, Salesforce) will be used, and what specific data needs to sync?",
+                    "Which CRM provider should connect, and what information or workflows should sync with the portal?",
                     "High",
-                    "Each CRM has different APIs, authentication, and field mappings.",
+                    "The provider and expected integration behavior are not yet specified.",
                     ["CRM Integration", "CRM Provider"],
                 )
             elif "Notification Channel" in dec.topic:
@@ -1246,10 +1361,10 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
             elif "Authentication" in dec.topic:
                 add_q(
                     "auth",
-                    "How should users sign in (email/password, OTP, Google/SSO), and what user roles/permissions are needed?",
+                    "Which sign-in method should customers use, and what additional permissions should each identified user group have?",
                     "High",
                     "Access control determines security boundaries and dashboard visibility.",
-                    ["Authentication", "User Authentication", "User Roles"],
+                    ["Customer Login", "Authentication", "User Roles"],
                 )
             elif "Hosting" in dec.topic:
                 add_q(
@@ -1270,7 +1385,7 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
             elif "Approval" in dec.topic:
                 add_q(
                     "approval",
-                    "Who is the final decision-maker for design/feature sign-off, and what acceptance criteria define project completion?",
+                    "What acceptance criteria will define completion, and who will approve the final work?",
                     "Medium",
                     "Prevents endless revisions and defines a clear Definition of Done.",
                     ["Acceptance Criteria", "Review & Approval"],
@@ -1321,22 +1436,54 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
             elif req.name == "Target Audience":
                 add_q(
                     "audience",
-                    "Who are the primary target users, and are there specific usability or language needs for them?",
+                    "Who are the primary target users, and are there specific language or content needs for them?",
                     "Medium",
-                    "Shapes UI complexity, accessibility, and messaging.",
+                    "Shapes interface complexity, content, and messaging.",
                     ["Target Audience"],
                 )
 
+    quality_questions = {
+        "Usability": (
+            "usability",
+            "Which user groups and tasks should the experience make straightforward, and what usability expectations should guide them?",
+            "Medium",
+            "Clarifies which users and tasks the usability expectation should address.",
+            ["Usability", "Design", "Target Audience"],
+        ),
+        "Security": (
+            "security",
+            "Which customer or uploaded information needs protection, and are any specific security or privacy requirements already defined?",
+            "High",
+            "Clarifies the information and protection requirements without assuming a standard or control.",
+            ["Security", "Technical"],
+        ),
+        "Performance": (
+            "performance",
+            "What performance expectations should apply to page loading and response, and what typical usage level should the application support?",
+            "Medium",
+            "Clarifies performance expectations and usage context without assuming numeric targets.",
+            ["Performance", "Technical"],
+        ),
+    }
+    for req in requirements:
+        question = quality_questions.get(req.name)
+        if question:
+            topic_key, q_text, priority, why, topics = question
+            add_q(topic_key, q_text, priority, why, topics)
+
+    visual_style_terms = {"modern", "minimal", "simple", "attractive", "clean", "professional"}
+    visual_vague = [vp for vp in vague_phrases if vp.phrase.lower() in visual_style_terms]
+    if visual_vague:
+        add_q(
+            "visual_style",
+            "What visual references or brand guidance should clarify the requested design style?",
+            "Medium",
+            "Style words can be interpreted differently without concrete references.",
+            ["Visual Style Direction"],
+        )
+
     for vp in vague_phrases[:4]:
-        if vp.phrase.lower() in ("modern", "minimal", "simple", "attractive", "clean", "professional"):
-            add_q(
-                f"vague_{vp.phrase.lower()}",
-                vp.suggested_question,
-                "Medium",
-                vp.why_unclear,
-                ["Visual Style Direction", "Design"],
-            )
-        elif vp.phrase.lower() in ("quickly", "asap", "soon"):
+        if vp.phrase.lower() in ("quickly", "asap", "soon"):
             add_q(
                 "deadline",
                 vp.suggested_question,
