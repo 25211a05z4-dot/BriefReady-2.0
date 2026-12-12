@@ -36,6 +36,15 @@ UNCERTAINTY_MARKERS = (
     "ideally",
     "either ",
     "or similar",
+    "still discussing",
+    "discussing whether",
+    "deciding between",
+    "undecided",
+    "not yet decided",
+    "not decided",
+    "whether ",
+    "to be decided",
+    "to be confirmed",
 )
 
 # Dictionary of vague/subjective words with guidance
@@ -158,6 +167,16 @@ KNOWN_TECH_OPTIONS = {
     "stack": ["react", "next.js", "nextjs", "vue", "angular", "streamlit", "django", "fastapi", "flask", "node", "wordpress", "shopify", "woocommerce"],
 }
 
+NOTIFICATION_CHANNELS: list[tuple[str, str]] = [
+    ("email", "Email"),
+    ("sms", "SMS"),
+    ("push notifications", "Push Notifications"),
+    ("push alerts", "Push Notifications"),
+    ("whatsapp", "WhatsApp"),
+    ("in-app", "In-App"),
+    ("slack", "Slack"),
+]
+
 
 def _split_sentences(text: str) -> list[str]:
     """Split text into sentences preserving original substrings."""
@@ -168,6 +187,23 @@ def _split_sentences(text: str) -> list[str]:
 def _has_uncertainty(text: str) -> bool:
     low = f" {text.lower()} "
     return any(marker in low for marker in UNCERTAINTY_MARKERS)
+
+
+def _is_tentative_choice(text: str) -> bool:
+    """Return True if text indicates an undecided or tentative choice among options."""
+    if _has_uncertainty(text):
+        return True
+    return bool(re.search(r"\b(?:or|vs\.?|versus)\b", text.lower()))
+
+
+def _clause_for_match(sentence: str, span_text: str) -> str:
+    """Return the local clause containing span_text so sibling clauses don't taint certainty."""
+    clauses = re.split(r"\s*;\s*|,\s+(?=(?:though|however|but|and\s+(?:we|they)\s+(?:are|might|may|could|optionally))\b)", sentence, flags=re.IGNORECASE)
+    low_span = span_text.lower()
+    for clause in clauses:
+        if low_span in clause.lower():
+            return clause
+    return sentence
 
 
 def _find_sentence_for_match(sentences: list[str], span_text: str) -> str:
@@ -196,13 +232,31 @@ def _extract_project_name(raw_request: str, context: ProjectContextInput) -> tup
     return "To be confirmed", None
 
 
-def _extract_budget(raw_request: str, sentences: list[str]) -> Optional[tuple[str, str, bool]]:
-    """Return (formatted_budget, evidence, is_unclear) or None."""
+def _detect_currency(snippet: str, sentence: str) -> str:
+    """Infer standard ISO currency code from a matched budget snippet and its sentence."""
+    low_snip = snippet.lower()
+    low_sent = sentence.lower()
+    if "₹" in snippet or "rs" in low_snip or "inr" in low_snip or "rupee" in low_snip:
+        return "INR"
+    if "€" in snippet or "eur" in low_snip or "euro" in low_snip:
+        return "EUR"
+    if "£" in snippet or "gbp" in low_snip or "pound" in low_snip:
+        return "GBP"
+    if "$" in snippet or "usd" in low_snip or "dollar" in low_snip:
+        for code in ("CAD", "AUD", "SGD", "NZD", "HKD"):
+            if re.search(rf"\b{code}\b", low_sent, flags=re.IGNORECASE):
+                return code
+        return "USD"
+    return "USD"
+
+
+def _extract_budget(raw_request: str, sentences: list[str]) -> Optional[tuple[str, Optional[str], str, bool]]:
+    """Return (formatted_budget, currency_code, evidence, is_unclear) or None."""
     # Match currency symbols or codes with numbers (preserving exact formatting)
     patterns = [
-        r"(?:₹|Rs\.?|INR)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKlLmM]|\s?(?:lakhs?|crores?|thousand|million))?",
-        r"(?:\$|USD)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]|\s?(?:thousand|million))?",
-        r"(?:€|EUR|£|GBP)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?",
+        r"(?:₹|Rs\.?|INR)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKlLmM]|\s?(?:lakhs?|crores?|thousand|million))?(?:\s?INR)?",
+        r"(?:\$|USD)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM]|\s?(?:thousand|million))?(?:\s?USD)?",
+        r"(?:€|EUR|£|GBP)\s?\d[\d,]*(?:\.\d+)?(?:\s?[kKmM])?(?:\s?(?:EUR|GBP))?",
         r"\d[\d,]*(?:\.\d+)?\s?(?:INR|USD|EUR|GBP|Rs\.?|rupees|dollars)\b",
     ]
     for pat in patterns:
@@ -210,8 +264,32 @@ def _extract_budget(raw_request: str, sentences: list[str]) -> Optional[tuple[st
         if m:
             val = m.group(0).strip()
             ev = _find_sentence_for_match(sentences, val)
-            unclear = any(w in ev.lower() for w in ("around", "approx", "approximately", "roughly", "maybe", "flexible"))
-            return val, ev, unclear
+            currency = _detect_currency(val, ev)
+            ev_low = ev.lower()
+            unclear = (
+                any(
+                    w in ev_low
+                    for w in (
+                        "around",
+                        "approx",
+                        "approximately",
+                        "roughly",
+                        "maybe",
+                        "flexible",
+                        "estimated",
+                        "estimate",
+                        "tentative",
+                        "tentatively",
+                        "not confirmed",
+                        "unconfirmed",
+                        "not final",
+                        "pending approval",
+                    )
+                )
+                or bool(re.search(r"\babout\s+(?:₹|Rs\.?|INR|\$|USD|€|EUR|£|GBP|\d)", ev, flags=re.IGNORECASE))
+                or bool(re.search(r"~\s*(?:₹|Rs\.?|INR|\$|USD|€|EUR|£|GBP)", ev, flags=re.IGNORECASE))
+            )
+            return val, currency, ev, unclear
 
     vague_budget = re.search(
         r"\b(low budget|tight budget|affordable|cheap|flexible budget|budget TBD|to be discussed)\b",
@@ -220,7 +298,7 @@ def _extract_budget(raw_request: str, sentences: list[str]) -> Optional[tuple[st
     )
     if vague_budget:
         ev = _find_sentence_for_match(sentences, vague_budget.group(0))
-        return vague_budget.group(0), ev, True
+        return vague_budget.group(0), None, ev, True
     return None
 
 
@@ -265,9 +343,9 @@ def _extract_pages(raw_request: str, sentences: list[str]) -> Optional[tuple[lis
             ev = _find_sentence_for_match(sentences, m.group(0))
             return items, ev, _has_uncertainty(ev)
 
-    # Also catch explicit screen mentions like "a dashboard", "login screen"
+    # Also catch explicit screen mentions like "admin dashboard", "a dashboard", "login screen"
     screen_hits = re.findall(
-        r"\b(home\s*page|landing\s*page|shop\s*page|about\s*us|contact\s*page|dashboard|admin\s*panel|checkout\s*page|login\s*page|profile\s*page)\b",
+        r"\b(home\s*page|landing\s*page|shop\s*page|about\s*us|contact\s*page|admin(?:istration)?\s*dashboard|dashboard|admin\s*panel|checkout\s*page|login\s*page|profile\s*page)\b",
         raw_request,
         flags=re.IGNORECASE,
     )
@@ -372,9 +450,178 @@ def _extract_client_responsibilities(sentences: list[str]) -> list[AIExtractedRe
     return reqs
 
 
+def _extract_notification_channel(sentences: list[str]) -> Optional[tuple[list[str], str, bool]]:
+    """Detect notification delivery channels and whether selection is tentative/unresolved."""
+    for sent in sentences:
+        if not re.search(
+            r"\b(notifications?|receive\s+updates?|customer\s+updates?|notify|alerts?|sent\s+(?:by|via)|channel)\b",
+            sent,
+            flags=re.IGNORECASE,
+        ):
+            continue
+        cleaned = re.sub(r"\bemail\s*(?:/|and\s+password|login|sign\s*in)\b", "", sent, flags=re.IGNORECASE)
+        found: list[str] = []
+        for pat, label in NOTIFICATION_CHANNELS:
+            if re.search(rf"\b{re.escape(pat)}\b", cleaned, flags=re.IGNORECASE):
+                if label not in found:
+                    found.append(label)
+        if found:
+            unclear = (len(found) > 1 and _is_tentative_choice(sent)) or (
+                len(found) == 1 and _has_uncertainty(sent)
+            )
+            return found, sent, unclear
+    return None
+
+
+def _extract_user_groups(raw_request: str, sentences: list[str]) -> tuple[str, list[AIExtractedRequirement]]:
+    """Extract all external and internal user groups with verbatim evidence."""
+    group_patterns: list[tuple[str, str, str]] = [
+        # Internal / administration groups (specific -> general)
+        (r"\binternal\s+administration\s+team\b", "Internal administration team", "internal"),
+        (r"\binternal\s+admin\s+team\b", "Internal admin team", "internal"),
+        (r"\badministration\s+team\b", "Administration team", "internal"),
+        (r"\badmin\s+team\b", "Admin team", "internal"),
+        (r"\binternal\s+staff\b", "Internal staff", "internal"),
+        (r"\binternal\s+team\b", "Internal team", "internal"),
+        (r"\binternal\s+users\b", "Internal users", "internal"),
+        (r"\badministrators\b", "Administrators", "internal"),
+        (r"\badmins\b", "Admins", "internal"),
+        (r"\bsupport\s+team\b", "Support team", "internal"),
+        (r"\boperations\s+team\b", "Operations team", "internal"),
+        (r"\bback[- ]office\s+(?:team|staff|users)\b", "Back-office team", "internal"),
+        (r"\bmoderators\b", "Moderators", "internal"),
+        (r"\bmanagers\b", "Managers", "internal"),
+        (r"\bstaff\b", "Staff", "internal"),
+        (r"\bemployees\b", "Employees", "internal"),
+        # External / end-user groups
+        (r"\bb2b\s+clients\b", "B2B clients", "external"),
+        (r"\bcustomers\b", "Customers", "external"),
+        (r"\bcustomer\s+(?:portal|login|updates?|requests?|accounts?)\b", "Customers", "external"),
+        (r"\bshoppers\b", "Shoppers", "external"),
+        (r"\bstudents\b", "Students", "external"),
+        (r"\bteachers\b", "Teachers", "external"),
+        (r"\bdoctors\b", "Doctors", "external"),
+        (r"\bpatients\b", "Patients", "external"),
+        (r"\bfreelancers\b", "Freelancers", "external"),
+        (r"\bagencies\b", "Agencies", "external"),
+        (r"\bsmall\s+businesses\b", "Small businesses", "external"),
+        (r"\b(?:for|used\s+by)\s+clients\b|\bclient\s+portal\b", "Clients", "external"),
+        (r"\bmembers\b", "Members", "external"),
+        (r"\bparents\b", "Parents", "external"),
+        (r"\bvendors\b", "Vendors", "external"),
+    ]
+
+    matches: list[tuple[int, str, str, str]] = []
+    occupied_spans: list[tuple[int, int]] = []
+    seen_labels: set[str] = set()
+
+    for pat, label, role_kind in group_patterns:
+        for m in re.finditer(pat, raw_request, flags=re.IGNORECASE):
+            s, e = m.start(), m.end()
+            if any(os <= s and e <= oe for os, oe in occupied_spans):
+                continue
+            occupied_spans.append((s, e))
+            key = label.lower()
+            if key not in seen_labels:
+                seen_labels.add(key)
+                matches.append((s, label, m.group(0), role_kind))
+            break
+
+    # Fallback actor-form "admin" if no more specific internal group was matched
+    if not any(rk == "internal" for _, _, _, rk in matches):
+        m_admin = re.search(
+            r"\b(?:used\s+by|for)\s+admin\b|\badmin\s+(?:can|will|should|must|needs?|manages?|views?)\b",
+            raw_request,
+            flags=re.IGNORECASE,
+        )
+        if m_admin:
+            matches.append((m_admin.start(), "Admin", m_admin.group(0), "internal"))
+
+    matches.sort(key=lambda item: item[0])
+
+    def _best_sentence(span: str, label: str) -> str:
+        candidates = [s for s in sentences if span.lower() in s.lower() or label.lower() in s.lower()]
+        if not candidates:
+            return _find_sentence_for_match(sentences, span)
+        resp_words = ("manage", "review", "approve", "dashboard", "upload", "track", "log in", "login", "receive", "needs", "can", "should")
+        for cand in candidates:
+            if any(w in cand.lower() for w in resp_words):
+                return cand
+        return candidates[0]
+
+    reqs: list[AIExtractedRequirement] = []
+    if matches:
+        labels = [label for _, label, _, _ in matches]
+        first_ev = _find_sentence_for_match(sentences, matches[0][2])
+        if len(labels) == 1 and matches[0][3] == "external":
+            reqs.append(
+                AIExtractedRequirement(
+                    name="Target Audience",
+                    category="Target Audience",
+                    description=f"Primary end users referenced: {labels[0]}.",
+                    classification="Confirmed",
+                    evidence=first_ev,
+                    explanation="Audience group mentioned in the request.",
+                )
+            )
+        else:
+            reqs.append(
+                AIExtractedRequirement(
+                    name="Target Audience",
+                    category="Target Audience",
+                    description=f"Identified user groups: {', '.join(labels)}.",
+                    classification="Confirmed",
+                    evidence=first_ev,
+                    explanation="Both end-user and/or internal user groups explicitly identified in the request.",
+                )
+            )
+            for _, label, span, role_kind in matches:
+                ev = _best_sentence(span, label)
+                role_label = " ".join(w.capitalize() if w.lower() not in ("b2b",) else "B2B" for w in label.split())
+                reqs.append(
+                    AIExtractedRequirement(
+                        name=f"User Role: {role_label}",
+                        category="User Roles",
+                        description=f"{'Internal' if role_kind == 'internal' else 'External'} user group: {label}.",
+                        classification="Unclear" if _has_uncertainty(_clause_for_match(ev, span)) else "Confirmed",
+                        evidence=ev,
+                        explanation="User group and responsibilities explicitly described in the request.",
+                    )
+                )
+        return ", ".join(labels), reqs
+
+    generic_users = re.search(r"\busers\b", raw_request, flags=re.IGNORECASE)
+    if generic_users:
+        ev = _find_sentence_for_match(sentences, generic_users.group(0))
+        reqs.append(
+            AIExtractedRequirement(
+                name="Target Audience",
+                category="Target Audience",
+                description=f"Primary end users referenced: {generic_users.group(0)}.",
+                classification="Unclear",
+                evidence=ev,
+                explanation="Generic 'users' mentioned without specifying concrete personas or roles.",
+            )
+        )
+        return generic_users.group(0), reqs
+
+    reqs.append(
+        AIExtractedRequirement(
+            name="Target Audience",
+            category="Target Audience",
+            description="Target user group and personas are not defined.",
+            classification="Missing",
+            evidence=None,
+            explanation="Knowing who uses the product shapes UX, accessibility, and content.",
+        )
+    )
+    return "To be confirmed", reqs
+
+
 def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> list[AIExtractedRequirement]:
     reqs: list[AIExtractedRequirement] = []
     seen_names: set[str] = set()
+    claimed_spans: list[tuple[int, int]] = []
 
     def add_req(name: str, cat: str, desc: str, cls: str, ev: str, expl: str) -> None:
         key = name.lower()
@@ -392,27 +639,42 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
             )
         )
 
-    feature_rules: list[tuple[str, str, str, str]] = [
-        (r"\b(browse|catalog|categories|men'?s\s+and\s+women'?s\s+clothing|product\s+listing)\b", "Product Catalog & Browsing", "Functional Features", "Users can browse catalog items/categories."),
-        (r"\b(product\s+images?\s+and\s+prices?|images?\s+and\s+prices?|product\s+details?)\b", "Product Media & Pricing Display", "Functional Features", "Display product images, pricing, and item details."),
-        (r"\b(add\s+items?\s+to\s+a?\s*cart|shopping\s+cart|cart)\b", "Shopping Cart", "Functional Features", "Customers can add and manage items in a shopping cart."),
-        (r"\b(place\s+online\s+orders?|online\s+orders?|checkout|order\s+placement)\b", "Online Ordering & Checkout", "Functional Features", "Customers can place online orders."),
-        (r"\b(document\s+uploads?|upload\s+documents?|file\s+uploads?)\b", "Document Upload", "Functional Features", "Users can upload documents into the application."),
-        (r"\b(status\s+updates?|track\s+status|order\s+tracking)\b", "Status Updates & Tracking", "Functional Features", "Users can view status updates."),
-        (r"\b(dashboard|analytics\s+view|overview\s+panel)\b", "Dashboard", "Pages & Screens", "Interactive dashboard interface for users."),
-        (r"\b(crm\s+integration|integrate\s+with\s+crm|crm)\b", "CRM Integration", "Integrations", "Integration with a CRM system is requested (provider not yet confirmed if unnamed)."),
-        (r"\b(login|sign\s*up|authentication|user\s+accounts?|register)\b", "User Authentication", "Functional Features", "User sign-in/account functionality."),
-        (r"\b(search|filter|filtering|sorting)\b", "Search & Filtering", "Functional Features", "Search and filter functionality."),
-        (r"\b(notifications?|email\s+alerts?|sms\s+alerts?)\b", "Notifications", "Functional Features", "Automated user notifications or alerts."),
-        (r"\b(admin\s+panel|manage\s+products|inventory\s+management)\b", "Admin Management", "Functional Features", "Administrative management capabilities."),
-        (r"\b(payment\s+gateway|payments?|stripe|razorpay|paypal|upi|billing)\b", "Payment Processing", "Integrations", "Online payment processing capability."),
+    def first_unclaimed_match(pattern: str, skip_claimed: bool = False) -> Optional[re.Match[str]]:
+        for m in re.finditer(pattern, raw_request, flags=re.IGNORECASE):
+            if skip_claimed and any(cs <= m.start() and m.end() <= ce for cs, ce in claimed_spans):
+                continue
+            return m
+        return None
+
+    # (pattern, name, category, base_desc, claim_span, skip_if_claimed)
+    feature_rules: list[tuple[str, str, str, str, bool, bool]] = [
+        (r"\b(browse|catalog|categories|men'?s\s+and\s+women'?s\s+clothing|product\s+listing)\b", "Product Catalog & Browsing", "Functional Features", "Users can browse catalog items/categories.", False, False),
+        (r"\b(product\s+images?\s+and\s+prices?|images?\s+and\s+prices?|product\s+details?)\b", "Product Media & Pricing Display", "Functional Features", "Display product images, pricing, and item details.", False, False),
+        (r"\b(add\s+items?\s+to\s+a?\s*cart|shopping\s+cart|cart)\b", "Shopping Cart", "Functional Features", "Customers can add and manage items in a shopping cart.", False, False),
+        (r"\b(place\s+online\s+orders?|online\s+orders?|checkout|order\s+placement)\b", "Online Ordering & Checkout", "Functional Features", "Customers can place online orders.", False, False),
+        (r"\b(customer\s+log\s*in|customers?\s+(?:can|should\s+be\s+able\s+to|to)\s+log\s*in|customer\s+sign\s*in|customer\s+authentication|customer\s+accounts?)\b", "Customer Login", "Functional Features", "Customers can sign in to access their accounts.", True, False),
+        (r"\b(log\s*in|sign\s*in|sign\s*up|authentication|user\s+accounts?|register)\b", "User Authentication", "Functional Features", "User sign-in/account functionality.", False, True),
+        (r"\b(document\s+uploads?|upload(?:ing)?\s+(?:supporting\s+)?documents?|file\s+uploads?|upload\s+files?|attach\s+documents?|submit\s+documents?)\b", "Document Upload", "Functional Features", "Users can upload documents into the application.", False, False),
+        (r"\b(request\s+status\s+tracking|track(?:ing)?\s+(?:their\s+|the\s+)?request\s+status|track(?:ing)?\s+(?:the\s+)?status\s+of\s+(?:their\s+)?requests?|track\s+(?:their\s+)?requests?|request\s+tracking)\b", "Request Status Tracking", "Functional Features", "Customers can track the status of their requests.", True, False),
+        (r"\b(status\s+updates?|track\s+status|status\s+tracking|order\s+tracking)\b", "Status Updates & Tracking", "Functional Features", "Users can view status updates.", False, True),
+        (r"\b(admin(?:istration)?\s+dashboard|admin\s+panel|administration\s+panel)\b", "Admin Dashboard", "Pages & Screens", "Dedicated dashboard interface for the administration team.", True, False),
+        (r"\b(dashboard|analytics\s+view|overview\s+panel)\b", "Dashboard", "Pages & Screens", "Interactive dashboard interface for users.", False, True),
+        (r"\b(customer\s+management|customer(?:s)?\s+and\s+request\s+management|manage\s+customers?|manage\s+customer\s+accounts?|client\s+management|manage\s+clients?)\b", "Customer Management", "Functional Features", "Administrators can view and manage customer accounts and records.", False, False),
+        (r"\b(request\s+management|customer(?:s)?\s+and\s+request\s+management|manage\s+(?:customer\s+)?requests?|manage\s+customers?\s+and\s+requests?|handle\s+(?:customer\s+)?requests?|review\s+(?:and\s+(?:update|manage)\s+)?requests?|manage\s+submissions?)\b", "Request Management", "Functional Features", "Administrators can review, update, and manage submitted requests.", False, False),
+        (r"\b(crm\s+integration|integrate\s+with\s+crm|crm)\b", "CRM Integration", "Integrations", "Integration with a CRM system is requested (provider not yet confirmed if unnamed).", False, False),
+        (r"\b(search|filter|filtering|sorting)\b", "Search & Filtering", "Functional Features", "Search and filter functionality.", False, False),
+        (r"\b(manage\s+products|inventory\s+management)\b", "Admin Management", "Functional Features", "Administrative product and inventory management capabilities.", False, False),
+        (r"\b(payment\s+gateway|payments?|stripe|razorpay|paypal|upi|billing)\b", "Payment Processing", "Integrations", "Online payment processing capability.", False, False),
     ]
 
-    for pattern, name, category, base_desc in feature_rules:
-        m = re.search(pattern, raw_request, flags=re.IGNORECASE)
+    for pattern, name, category, base_desc, claim_span, skip_claimed in feature_rules:
+        m = first_unclaimed_match(pattern, skip_claimed=skip_claimed)
         if m:
+            if claim_span:
+                claimed_spans.append((m.start(), m.end()))
             ev = _find_sentence_for_match(sentences, m.group(0))
-            uncertain = _has_uncertainty(ev)
+            clause = _clause_for_match(ev, m.group(0))
+            uncertain = _has_uncertainty(clause)
             # CRM or payment integration without a named provider is Confirmed that integration is requested,
             # OR Unclear if specifics are omitted. For CRM integration explicitly stated ("with ... CRM integration"),
             # keep feature Confirmed for the capability while flagging unresolved CRM provider in Decisions!
@@ -431,10 +693,81 @@ def _extract_features_and_workflows(raw_request: str, sentences: list[str]) -> l
                 )
             add_req(name, category, f"{base_desc} (Source: \"{m.group(0)}\")", cls, ev, expl)
 
-    # Check for workflow chains
+    # Customer Updates / Notifications vs Notification Channel
+    cust_updates_m = re.search(
+        r"\b(customers?\s+(?:to\s+)?receive\s+updates?|customer\s+updates?|send\s+updates?\s+to\s+customers?|keep\s+customers?\s+updated|notify\s+customers?|customer\s+notifications?|(?<!admin\s)\breceive\s+updates?)\b",
+        raw_request,
+        flags=re.IGNORECASE,
+    )
+    notif_m = re.search(
+        r"\b(notifications?|email\s+alerts?|sms\s+alerts?|push\s+notifications?)\b",
+        raw_request,
+        flags=re.IGNORECASE,
+    )
+    if cust_updates_m:
+        ev = _find_sentence_for_match(sentences, cust_updates_m.group(0))
+        clause = _clause_for_match(ev, cust_updates_m.group(0))
+        is_channel_only = bool(
+            re.search(
+                r"\b(?:whether|discussing|deciding)\b.*\b(?:sent|delivered|send)\s+(?:by|via|over|through)\b",
+                clause,
+                flags=re.IGNORECASE,
+            )
+        )
+        uncertain = _has_uncertainty(clause) and not is_channel_only
+        add_req(
+            "Customer Updates",
+            "Functional Features",
+            f'Customers receive automated updates and notifications. (Source: "{cust_updates_m.group(0)}")',
+            "Unclear" if uncertain else "Confirmed",
+            ev,
+            (
+                "Mentioned with uncertainty/optional wording; requires client confirmation."
+                if uncertain
+                else "Explicitly requested that customers receive updates/notifications."
+            ),
+        )
+    elif notif_m:
+        ev = _find_sentence_for_match(sentences, notif_m.group(0))
+        clause = _clause_for_match(ev, notif_m.group(0))
+        is_channel_only = bool(
+            re.search(
+                r"\b(?:whether|discussing|deciding)\b.*\b(?:sent|delivered|send)\s+(?:by|via|over|through)\b",
+                clause,
+                flags=re.IGNORECASE,
+            )
+        )
+        uncertain = _has_uncertainty(clause) and not is_channel_only
+        add_req(
+            "Notifications",
+            "Functional Features",
+            f'Automated user notifications or alerts. (Source: "{notif_m.group(0)}")',
+            "Unclear" if uncertain else "Confirmed",
+            ev,
+            (
+                "Mentioned with uncertainty/optional wording; requires client confirmation."
+                if uncertain
+                else "Notification capability requested; delivery channel may still need confirmation."
+            ),
+        )
+
+    channel_info = _extract_notification_channel(sentences)
+    if channel_info:
+        channels, chan_ev, chan_unclear = channel_info
+        if chan_unclear:
+            add_req(
+                "Notification Channel",
+                "Functional Features",
+                f"Notification delivery channel is undecided (options mentioned: {', '.join(channels)}).",
+                "Unclear",
+                chan_ev,
+                "Notification updates are required, but the delivery channel has not been selected.",
+            )
+
+    # Check for sequential multi-step workflow chains (do not merge plain feature lists)
     for sent in sentences:
         low = sent.lower()
-        if any(k in low for k in ("able to", "workflow", "then", "before", "after")) and (
+        if any(k in low for k in ("workflow", "then", "before", "after", "once submitted", "step-by-step")) and (
             "," in sent or " and " in low
         ):
             if any(k in low for k in ("cart", "order", "upload", "status", "submit", "approve")):
@@ -506,7 +839,7 @@ def _extract_decisions(raw_request: str, sentences: list[str]) -> list[AIExtract
     if "crm" in low:
         found_crm = [c.title() for c in KNOWN_TECH_OPTIONS["crm"] if re.search(rf"\b{re.escape(c)}\b", low)]
         ev = _find_sentence_for_match(sentences, "crm")
-        if len(found_crm) == 1 and not _has_uncertainty(ev):
+        if len(found_crm) == 1 and not _is_tentative_choice(ev):
             decisions.append(
                 AIExtractedDecision(
                     topic="CRM Provider",
@@ -528,16 +861,58 @@ def _extract_decisions(raw_request: str, sentences: list[str]) -> list[AIExtract
                 )
             )
 
-    # 3. Authentication Method
+    # 3. Notification Channel
+    channel_info = _extract_notification_channel(sentences)
+    has_notifications = bool(
+        re.search(
+            r"\b(notifications?|receive\s+updates?|customer\s+updates?|notify\s+customers?|email\s+alerts?|sms\s+alerts?)\b",
+            low,
+        )
+    )
+    if channel_info:
+        channels, chan_ev, chan_unclear = channel_info
+        if chan_unclear:
+            decisions.append(
+                AIExtractedDecision(
+                    topic="Notification Channel",
+                    status="Suggested",
+                    selected_option=None,
+                    mentioned_options=channels,
+                    evidence=chan_ev,
+                    explanation="Notification channel options were mentioned under discussion without a final selection.",
+                )
+            )
+        else:
+            decisions.append(
+                AIExtractedDecision(
+                    topic="Notification Channel",
+                    status="Selected",
+                    selected_option=", ".join(channels),
+                    mentioned_options=channels,
+                    evidence=chan_ev,
+                    explanation=f"Client explicitly specified notification channel: {', '.join(channels)}.",
+                )
+            )
+    elif has_notifications:
+        decisions.append(
+            AIExtractedDecision(
+                topic="Notification Channel",
+                status="Unresolved",
+                explanation="Customer notifications/updates are requested, but the delivery channel (e.g., Email, SMS, in-app) has not been specified.",
+            )
+        )
+
+    # 4. Authentication Method
     found_auth = [a for a in KNOWN_TECH_OPTIONS["auth"] if re.search(rf"\b{re.escape(a)}\b", low)]
     needs_auth = any(k in low for k in ("portal", "dashboard", "login", "account", "upload", "orders", "admin"))
     if found_auth:
         ev = _find_sentence_for_match(sentences, found_auth[0])
+        is_tentative = _is_tentative_choice(ev) or len(found_auth) > 1
         decisions.append(
             AIExtractedDecision(
                 topic="Authentication Method",
-                status="Suggested" if (_has_uncertainty(ev) or len(found_auth) > 1) else "Selected",
-                selected_option=found_auth[0].title() if (len(found_auth) == 1 and not _has_uncertainty(ev)) else None,
+                status="Suggested" if is_tentative else "Selected",
+                selected_option=found_auth[0].title() if not is_tentative else None,
                 mentioned_options=[a.title() for a in found_auth],
                 evidence=ev,
                 explanation="Authentication method mentioned in request.",
@@ -552,15 +927,16 @@ def _extract_decisions(raw_request: str, sentences: list[str]) -> list[AIExtract
             )
         )
 
-    # 4. Hosting / Platform
+    # 5. Hosting / Platform
     found_host = [h.upper() if h in ("aws", "gcp") else h.title() for h in KNOWN_TECH_OPTIONS["hosting"] if re.search(rf"\b{re.escape(h)}\b", low)]
     if found_host:
         ev = _find_sentence_for_match(sentences, found_host[0])
+        is_tentative = _is_tentative_choice(ev) or len(found_host) > 1
         decisions.append(
             AIExtractedDecision(
                 topic="Hosting & Infrastructure",
-                status="Suggested" if (_has_uncertainty(ev) or len(found_host) > 1) else "Selected",
-                selected_option=found_host[0] if (len(found_host) == 1 and not _has_uncertainty(ev)) else None,
+                status="Suggested" if is_tentative else "Selected",
+                selected_option=found_host[0] if not is_tentative else None,
                 mentioned_options=found_host,
                 evidence=ev,
                 explanation="Hosting provider mentioned in request.",
@@ -657,35 +1033,9 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
         )
     )
 
-    # 2. Target Audience
-    aud_match = re.search(
-        r"\b(customers|shoppers|students|teachers|doctors|patients|freelancers|agencies|employees|small businesses|b2b\s+clients|users)\b",
-        raw_request,
-        flags=re.IGNORECASE,
-    )
-    if aud_match:
-        ev = _find_sentence_for_match(sentences, aud_match.group(0))
-        requirements.append(
-            AIExtractedRequirement(
-                name="Target Audience",
-                category="Target Audience",
-                description=f"Primary end users referenced: {aud_match.group(0)}.",
-                classification="Confirmed" if aud_match.group(0).lower() != "users" else "Unclear",
-                evidence=ev,
-                explanation="Audience group mentioned in the request.",
-            )
-        )
-    else:
-        requirements.append(
-            AIExtractedRequirement(
-                name="Target Audience",
-                category="Target Audience",
-                description="Target user group and personas are not defined.",
-                classification="Missing",
-                evidence=None,
-                explanation="Knowing who uses the product shapes UX, accessibility, and content.",
-            )
-        )
+    # 2. Target Audience & User Groups
+    target_audience_str, audience_reqs = _extract_user_groups(raw_request, sentences)
+    requirements.extend(audience_reqs)
 
     # 3. Pages / Screens
     pages_res = _extract_pages(raw_request, sentences)
@@ -738,15 +1088,30 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
     # 7. Budget
     budget_res = _extract_budget(raw_request, sentences)
     if budget_res:
-        val, ev, is_unclear = budget_res
+        val, currency, ev, is_unclear = budget_res
+        if currency:
+            budget_label = val if currency.lower() in val.lower() else f"{val} ({currency})"
+        else:
+            budget_label = val
+
+        if not is_unclear:
+            desc = f"Stated budget: {budget_label}."
+            expl = "Exact currency and budget figure retained from client message."
+        elif currency:
+            desc = f"Approximate budget: {budget_label}. Final approved budget: To be confirmed."
+            expl = f"Approximate budget of {budget_label} retained from client request; final approved budget requires confirmation."
+        else:
+            desc = f"Unclear budget statement: {val}. Final approved budget: To be confirmed."
+            expl = "Budget amount and currency need confirmation."
+
         requirements.append(
             AIExtractedRequirement(
                 name="Project Budget",
                 category="Budget",
-                description=f"Stated budget: {val}." if not is_unclear else f"Unclear budget statement: {val}.",
+                description=desc,
                 classification="Unclear" if is_unclear else "Confirmed",
                 evidence=ev,
-                explanation="Exact currency and budget figure retained from client message." if not is_unclear else "Budget range or currency needs confirmation.",
+                explanation=expl,
             )
         )
     else:
@@ -869,6 +1234,15 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
                     "Each CRM has different APIs, authentication, and field mappings.",
                     ["CRM Integration", "CRM Provider"],
                 )
+            elif "Notification Channel" in dec.topic:
+                opts = ", ".join(dec.mentioned_options) if dec.mentioned_options else "Email, SMS, or in-app"
+                add_q(
+                    "notification_channel",
+                    f"Which notification channel(s) should be used for customer updates ({opts})?",
+                    "High",
+                    "Notification channel selection determines messaging provider integrations, delivery costs, and required customer contact fields.",
+                    ["Notification Channel", "Customer Updates", "Notifications"],
+                )
             elif "Authentication" in dec.topic:
                 add_q(
                     "auth",
@@ -903,7 +1277,15 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
                 )
 
     for req in requirements:
-        if req.classification == "Missing":
+        if req.classification == "Unclear" and req.name == "Project Budget":
+            add_q(
+                "budget",
+                f"Please confirm the final approved budget and currency ({req.description}).",
+                "High",
+                "Confirming the approximate budget avoids scope misalignment during implementation.",
+                ["Project Budget", "Budget"],
+            )
+        elif req.classification == "Missing":
             if req.name == "Project Deadline":
                 add_q(
                     "deadline",
@@ -966,7 +1348,7 @@ def extract_offline(raw_request: str, context: ProjectContextInput) -> AIExtract
     return AIExtractionPayload(
         project_name=project_name,
         project_purpose=project_purpose,
-        target_audience=aud_match.group(0) if aud_match else "To be confirmed",
+        target_audience=target_audience_str,
         requirements=requirements,
         vague_phrases=vague_phrases,
         decisions=decisions,

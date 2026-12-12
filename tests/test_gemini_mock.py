@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from app.analyzer import analyze_request
 from app.config import Settings
 from app.models import (
+    AIExtractedDecision,
     AIExtractedRequirement,
     AIExtractionPayload,
     AnalyzeRequestInput,
@@ -150,3 +151,68 @@ def test_gemini_malformed_json_falls_back_to_offline():
     )
     assert res.mode == "offline"
     assert len(res.brief_sections) == 16
+
+
+def test_gemini_accuracy_guards_protect_approximate_budget_channel_and_internal_users():
+    raw = (
+        "Build a customer portal used by customers and an internal administration team. "
+        "We need customers to receive updates. "
+        "We are still discussing whether notifications should be sent by email or SMS. "
+        "The budget is approximately $25,000."
+    )
+    fake_payload = AIExtractionPayload(
+        project_name="To be confirmed",
+        project_purpose="Customer portal",
+        target_audience="Customers",
+        requirements=[
+            AIExtractedRequirement(
+                name="Customer Updates",
+                category="Functional Features",
+                description="Customers receive updates.",
+                classification="Confirmed",
+                evidence="We need customers to receive updates.",
+                explanation="Explicitly requested.",
+            ),
+            # Simulate AI wrongly discarding approximate budget as Missing
+            AIExtractedRequirement(
+                name="Project Budget",
+                category="Budget",
+                description="Final approved budget is not confirmed.",
+                classification="Missing",
+                evidence=None,
+                explanation="Budget is approximate.",
+            ),
+        ],
+        decisions=[
+            # Simulate AI wrongly marking a channel under discussion as Selected
+            AIExtractedDecision(
+                topic="Notification Channel",
+                status="Selected",
+                selected_option="Email",
+                mentioned_options=["Email", "SMS"],
+                evidence="We are still discussing whether notifications should be sent by email or SMS.",
+                explanation="Picked email.",
+            ),
+        ],
+    )
+    fake_client = _FakeClient(SimpleNamespace(parsed=fake_payload, text="{}"))
+    res = analyze_request(
+        AnalyzeRequestInput(raw_request=raw),
+        settings=KEYED_SETTINGS,
+        gemini_client_override=fake_client,
+    )
+    assert res.mode == "gemini"
+
+    # Approximate $25,000 USD budget preserved as Unclear (not discarded)
+    budget = next(r for r in res.requirements if r.category == "Budget")
+    assert budget.classification == "Unclear"
+    assert "$25,000" in budget.description
+    assert "USD" in budget.description
+
+    # Notification channel downgraded from Selected to Suggested
+    chan_dec = next(d for d in res.decisions if d.topic == "Notification Channel")
+    assert chan_dec.status == "Suggested"
+    assert chan_dec.selected_option is None
+
+    # Internal administration team preserved by guard
+    assert any("internal administration team" in r.name.lower() or "internal administration team" in r.description.lower() for r in res.requirements)

@@ -74,28 +74,81 @@ def _apply_accuracy_guards(
             req.evidence = verified
 
     # 2. Verify every decision's evidence & prevent unconfirmed options from being Selected
+    tentative_markers = (
+        "maybe",
+        "might",
+        "could",
+        "optionally",
+        "still discussing",
+        "discussing",
+        "deciding between",
+        "undecided",
+        "not decided",
+        "not yet decided",
+        "whether ",
+        "either ",
+        "considering",
+        "thinking about",
+    )
     for dec in payload.decisions:
         dec.evidence = _verify_evidence_substring(raw_request, dec.evidence)
         if dec.status == "Selected" and dec.evidence:
             ev_low = dec.evidence.lower()
-            if any(w in ev_low for w in ("maybe", "might", "could", "optionally", " or ")) and len(dec.mentioned_options) > 1:
+            if any(w in ev_low for w in tentative_markers) or (" or " in ev_low and len(dec.mentioned_options) > 1):
                 dec.status = "Suggested"
                 dec.selected_option = None
                 dec.explanation = "Multiple or tentative options detected; marked Suggested until confirmed."
+
+    # Preserve unresolved/suggested Notification Channel decision if Gemini omitted it
+    if not any("notification" in d.topic.lower() for d in payload.decisions):
+        for off_dec in offline_payload.decisions:
+            if "notification" in off_dec.topic.lower() and off_dec.status in ("Suggested", "Unresolved"):
+                payload.decisions.append(off_dec)
 
     # 3. Merge critical explicit deterministic catches if AI missed them
     existing_names = {r.name.lower() for r in payload.requirements}
     existing_cats = {r.category.lower() for r in payload.requirements}
 
     for off_req in offline_payload.requirements:
-        if off_req.classification == "Confirmed" and off_req.category.lower() in (
-            "budget",
+        off_cat = off_req.category.lower()
+        if off_cat == "budget" and off_req.evidence:
+            budget_reqs = [r for r in payload.requirements if r.category.lower() == "budget"]
+            num_match = re.search(r"\d[\d,]*(?:\.\d+)?", off_req.description)
+            num_token = num_match.group(0) if num_match else None
+            if not budget_reqs:
+                payload.requirements.append(off_req)
+                warnings.append("Deterministic guard preserved explicit Budget from request.")
+            else:
+                has_preserved_figure = any(
+                    r.classification != "Missing"
+                    and (not num_token or num_token in r.description or num_token in (r.evidence or ""))
+                    for r in budget_reqs
+                )
+                if not has_preserved_figure:
+                    idx_first = payload.requirements.index(budget_reqs[0])
+                    payload.requirements[idx_first] = off_req
+                    warnings.append("Deterministic guard preserved stated budget figure and currency from request.")
+                elif off_req.classification == "Unclear":
+                    for r in budget_reqs:
+                        if r.classification == "Confirmed":
+                            r.classification = "Unclear"
+                            r.explanation = (
+                                (r.explanation + " ").strip()
+                                + " Approximate budget wording detected; final approved budget remains to be confirmed."
+                            )
+        elif off_req.classification == "Confirmed" and off_cat in (
             "timeline",
             "client responsibilities",
         ):
-            if off_req.category.lower() not in existing_cats and off_req.name.lower() not in existing_names:
+            if off_cat not in existing_cats and off_req.name.lower() not in existing_names:
                 payload.requirements.append(off_req)
                 warnings.append(f"Deterministic guard preserved explicit {off_req.category} from request.")
+        elif off_req.classification == "Confirmed" and off_cat == "user roles":
+            role_words = [w for w in re.findall(r"[a-zA-Z]{4,}", off_req.name.lower()) if w not in ("user", "role")]
+            hay_all = " ".join(f"{r.name} {r.description}".lower() for r in payload.requirements)
+            if role_words and not any(w in hay_all for w in role_words):
+                payload.requirements.append(off_req)
+                warnings.append(f"Deterministic guard preserved user group '{off_req.name}' from request.")
 
     # Ensure Project Name isn't lost if explicitly present
     if (not payload.project_name or payload.project_name == "To be confirmed") and offline_payload.project_name != "To be confirmed":
