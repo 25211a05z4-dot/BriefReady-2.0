@@ -9,8 +9,10 @@
    - Added graceful error handling for missing keys, quota/rate limits, network errors, and malformed JSON.
 
 2. **Improvement 2 — Higher Requirement Extraction Accuracy & Coverage**
-   - Covers 18 extraction dimensions including project names, pages, features, user roles, workflows, colors/devices, exact budgets with currency symbols, explicit deadlines, integrations, and client vs. developer responsibilities.
-   - Added server-side evidence substring verification and deterministic accuracy guards so stated dates, currencies, and client responsibilities are never dropped and tentative options are never marked `Selected`.
+   - Extracts separate requested actions, including request-status tracking and customer/request management, alongside project pages, user roles, integrations, and client responsibilities.
+   - Extracts usability expectations under Design and security/performance expectations under Technical; explicit high-level expectations remain distinct from unspecified details.
+   - Preserves original evidence and budget qualifiers, including approximate amounts and currency, rather than describing approximate budgets as fixed.
+   - Uses server-side evidence verification and deterministic accuracy guards to protect stated dates, currencies, and client responsibilities and keep tentative options from being marked `Selected`.
 
 3. **Improvement 3 — Interactive Clarification Workflow**
    - Built an integrated Q&A workspace (`app/clarifier.py` + Tab 3 UI) where users answer prioritised questions, validate sufficiency, reclassify requirements, resolve open decisions, and regenerate the 16-section brief and deliverable checklist while keeping original client quotes intact.

@@ -216,3 +216,52 @@ def test_gemini_accuracy_guards_protect_approximate_budget_channel_and_internal_
 
     # Internal administration team preserved by guard
     assert any("internal administration team" in r.name.lower() or "internal administration team" in r.description.lower() for r in res.requirements)
+
+
+def test_gemini_accuracy_guard_preserves_new_requirement_extractions():
+    raw = (
+        "Customers should be able to log in, upload documents, check the status of their requests "
+        "and receive updates. Our internal administration team wants an admin dashboard to manage "
+        "customers and requests. The portal could connect with our existing CRM, but we have not "
+        "decided how it should work. Customers should receive email notifications or SMS "
+        "notifications. The portal should be easy for everyone to use, secure, and fast. "
+        "The budget is approximately $25,000. We would like to launch by December 15, 2026."
+    )
+    fake_payload = AIExtractionPayload()
+    res = analyze_request(
+        AnalyzeRequestInput(raw_request=raw),
+        settings=KEYED_SETTINGS,
+        gemini_client_override=_FakeClient(
+            SimpleNamespace(parsed=fake_payload, text="{}")
+        ),
+    )
+    req_by_name = {req.name: req for req in res.requirements}
+
+    expected_categories = {
+        "Customer Login": "Functional Features",
+        "Document Upload": "Functional Features",
+        "Request Status Tracking": "Functional Features",
+        "Customer Updates": "Functional Features",
+        "Notifications": "Functional Features",
+        "Notification Channel": "Functional Features",
+        "Admin Dashboard": "Pages & Screens",
+        "Customer Management": "Functional Features",
+        "Request Management": "Functional Features",
+        "CRM Integration": "Integrations",
+        "Usability": "Design",
+        "Security": "Technical",
+        "Performance": "Technical",
+    }
+    for name, category in expected_categories.items():
+        req = req_by_name[name]
+        assert req.category == category
+        assert req.classification == ("Unclear" if name in ("CRM Integration", "Notification Channel") else "Confirmed")
+        assert req.evidence
+        assert req.evidence in raw
+
+    assert req_by_name["Project Budget"].classification == "Unclear"
+    assert "approximate" in req_by_name["Project Budget"].description.lower()
+    assert "fixed" not in req_by_name["Project Budget"].description.lower()
+    assert "December 15, 2026" in req_by_name["Project Deadline"].description
+    for topic in ("CRM provider", "notification channel", "usability", "security", "performance", "acceptance criteria"):
+        assert sum(topic.lower() in q.question.lower() for q in res.questions) == 1
