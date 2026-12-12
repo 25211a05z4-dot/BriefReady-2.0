@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BriefReady 2.0 — Evidence-Linked Project Brief &amp; Clarification Studio</title>
+  <meta name="description" content="Transform informal client project requests into structured, evidence-linked project briefs, prioritised clarification questions, and deliverables checklists." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main-workspace">Skip to workspace</a>
+
+  <!-- Sticky Glass Header -->
+  <header class="topbar">
+    <div class="topbar-inner container">
+      <div class="brand-group">
+        <a href="#top" class="brand" id="brandHome">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <path d="m9 15 2 2 4-4"/>
+            </svg>
+          </span>
+          <span class="brand-name">BriefReady <span class="brand-version">2.0</span></span>
+        </a>
+        <span class="pill pill-subtle hide-sm">Evidence-Linked Brief Studio</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="engineStatusBtn" class="engine-pill" title="Click for engine details">
+          <span class="status-dot" id="engineDot"></span>
+          <span id="engineLabel">Checking engine…</span>
+        </button>
+
+        <button type="button" id="themeToggleBtn" class="icon-btn" aria-label="Toggle dark mode" title="Toggle light/dark theme">
+          <svg id="themeIconSun" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg id="themeIconMoon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+
+        <button type="button" id="newSessionBtn" class="btn btn-ghost btn-sm hidden">
+          New Request
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-workspace" class="container main-shell">
+    <!-- Hero / Landing Section (Shown before analysis or collapsible) -->
+    <section id="heroSection" class="hero-card">
+      <div class="hero-content">
+        <div class="hero-eyebrow">
+          <span class="pill pill-indigo">No Invented Requirements</span>
+          <span class="pill pill-teal">Instant Client Q&amp;A Loop</span>
+        </div>
+        <h1 class="hero-title">Turn messy client messages into <span class="gradient-text">evidence-linked</span> project briefs.</h1>
+        <p class="hero-subtitle">
+          Paste any informal email or chat request. BriefReady separates what the client <strong>Confirmed</strong> from what is <strong>Unclear</strong> or <strong>Missing</strong>, links every point to exact quotes, detects vague terms and open decisions, and turns your clarification answers into an exportable brief.
+        </p>
+        <div class="hero-cta-row">
+          <button type="button" id="startAnalyzingBtn" class="btn btn-primary">
+            Start Analyzing
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+          </button>
+          <span class="hero-note">No account required · Works with Gemini AI or Offline Rules Mode</span>
+        </div>
+      </div>
+
+      <div class="hero-workflow-grid" aria-label="How BriefReady works">
+        <div class="mini-step">
+          <span class="mini-step-num">01</span>
+          <div>
+            <strong>Paste Client Request</strong>
+            <p>Drop raw chat, email, or call notes without formatting.</p>
+          </div>
+        </div>
+        <div class="mini-step">
+          <span class="mini-step-num">02</span>
+          <div>
+            <strong>Traceable Classification</strong>
+            <p>Confirmed, Unclear &amp; Missing items linked to exact quotes.</p>
+          </div>
+        </div>
+        <div class="mini-step">
+          <span class="mini-step-num">03</span>
+          <div>
+            <strong>Clarify &amp; Export</strong>
+            <p>Answer priority questions to update &amp; export your PDF brief.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Primary Workspace Stepper Navigation -->
+    <nav class="workspace-nav" aria-label="Workspace stages">
+      <button type="button" class="nav-step active" data-tab="input" id="nav-input">
+        <span class="step-badge">1</span>
+        <span class="step-label">Input Request</span>
+      </button>
+      <button type="button" class="nav-step" data-tab="analysis" id="nav-analysis" disabled>
+        <span class="step-badge">2</span>
+        <span class="step-label">Analysis &amp; Evidence</span>
+      </button>
+      <button type="button" class="nav-step" data-tab="clarify" id="nav-clarify" disabled>
+        <span class="step-badge">3</span>
+        <span class="step-label">Clarify Gaps</span>
+        <span class="nav-count hidden" id="navClarifyCount">0</span>
+      </button>
+      <button type="button" class="nav-step" data-tab="brief" id="nav-brief" disabled>
+        <span class="step-badge">4</span>
+        <span class="step-label">Brief Editor</span>
+      </button>
+      <button type="button" class="nav-step" data-tab="checklist" id="nav-checklist" disabled>
+        <span class="step-badge">5</span>
+        <span class="step-label">Checklist</span>
+      </button>
+    </nav>
+
+    <!-- Global Mode Banner (Shown after analysis) -->
+    <div id="modeBanner" class="mode-banner hidden" role="status" aria-live="polite">
+      <div class="mode-banner-left">
+        <span id="modeBadge" class="pill"></span>
+        <span id="modeReasonText" class="mode-reason-text"></span>
+      </div>
+      <div class="mode-banner-right">
+        <span id="projectTitleDisplay" class="banner-project-name"></span>
+      </div>
+    </div>
+
+    <!-- Error / Alert Banner -->
+    <div id="globalError" class="alert alert-error hidden" role="alert">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span id="globalErrorText"></span>
+      <button type="button" class="alert-close" id="dismissErrorBtn" aria-label="Dismiss error">&times;</button>
+    </div>
+
+    <!-- TAB 1: INPUT REQUEST -->
+    <section id="tab-input" class="tab-panel active" aria-labelledby="nav-input">
+      <div class="panel-card input-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Paste Informal Client Request</h2>
+            <p class="muted">Paste an email, WhatsApp message, or discovery note. BriefReady preserves original wording and never invents unstated facts.</p>
+          </div>
+          <div class="sample-bar">
+            <span class="sample-label">Try a sample:</span>
+            <button type="button" class="btn btn-chip sample-btn" data-sample="urban">Sample A: Urban Threads</button>
+            <button type="button" class="btn btn-chip sample-btn" data-sample="portal">Sample B: Customer Portal</button>
+            <button type="button" class="btn btn-chip sample-btn" data-sample="vague">Sample C: Vague Request</button>
+          </div>
+        </div>
+
+        <form id="analyzeForm" novalidate>
+          <div class="form-group">
+            <div class="label-row">
+              <label for="rawRequestInput" class="field-label">Client Message / Project Request <span class="required-mark">*</span></label>
+              <span id="charCounter" class="char-counter">0 / 25,000 characters</span>
+            </div>
+            <textarea
+              id="rawRequestInput"
+              class="textarea-main"
+              rows="7"
+              placeholder='Example: "Create an online clothing store called Urban Threads. It should have Home, Shop, About Us and Contact pages. Customers should be able to browse men&#39;s and women&#39;s clothing, view product images and prices, add items to a cart and place online orders. Our budget is ₹40,000."'
+              required
+            ></textarea>
+            <p id="inputValidationHint" class="field-hint">Minimum 15 characters. Natural language is fine — no template required.</p>
+          </div>
+
+          <details class="optional-details">
+            <summary>Optional Project Details <span class="muted">(never required — kept separate from client wording)</span></summary>
+            <div class="optional-grid">
+              <div class="form-group">
+                <label for="ctxTitle" class="field-label">Project Title (Optional)</label>
+                <input type="text" id="ctxTitle" class="input-field" placeholder="e.g., Urban Threads Storefront" maxlength="120" />
+              </div>
+              <div class="form-group">
+                <label for="ctxClient" class="field-label">Client Name (Optional)</label>
+                <input type="text" id="ctxClient" class="input-field" placeholder="e.g., Acme Retail" maxlength="120" />
+              </div>
+              <div class="form-group">
+                <label for="ctxType" class="field-label">Project Type (Optional)</label>
+                <input type="text" id="ctxType" class="input-field" placeholder="e.g., E-commerce / Web Portal" maxlength="120" />
+              </div>
+              <div class="form-group">
+                <label for="ctxNotes" class="field-label">Internal Notes (Optional)</label>
+                <input type="text" id="ctxNotes" class="input-field" placeholder="e.g., Discovery call #1" maxlength="500" />
+              </div>
+            </div>
+          </details>
+
+          <div class="form-footer">
+            <label class="toggle-check">
+              <input type="checkbox" id="preferOfflineToggle" />
+              <span>Force Offline Rules-Based Analysis <span class="muted">(skip AI API call)</span></span>
+            </label>
+
+            <div class="form-actions">
+              <button type="button" id="clearInputBtn" class="btn btn-ghost">Clear</button>
+              <button type="submit" id="analyzeSubmitBtn" class="btn btn-primary btn-lg">
+                <span class="btn-text">Analyze Request</span>
+                <span class="spinner hidden" id="analyzeSpinner" aria-hidden="true"></span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <!-- Loading Skeleton (shown during analysis) -->
+      <div id="analysisSkeleton" class="panel-card skeleton-card hidden" aria-hidden="true">
+        <div class="skeleton-line w-40"></div>
+        <div class="skeleton-grid">
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+        </div>
+        <div class="skeleton-line w-80"></div>
+        <div class="skeleton-line w-60"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ANALYSIS & EVIDENCE -->
+    <section id="tab-analysis" class="tab-panel" aria-labelledby="nav-analysis">
+      <!-- Summary KPI Strip -->
+      <div class="summary-strip" id="summaryStrip">
+        <div class="stat-card stat-clarity">
+          <span class="stat-label">Clarity Score</span>
+          <div class="clarity-row">
+            <strong class="stat-value" id="statClarity">0%</strong>
+            <div class="progress-track"><div class="progress-fill" id="clarityBar"></div></div>
+          </div>
+        </div>
+        <div class="stat-card stat-confirmed">
+          <span class="stat-label">Confirmed</span>
+          <strong class="stat-value" id="statConfirmed">0</strong>
+        </div>
+        <div class="stat-card stat-unclear">
+          <span class="stat-label">Unclear</span>
+          <strong class="stat-value" id="statUnclear">0</strong>
+        </div>
+        <div class="stat-card stat-missing">
+          <span class="stat-label">Missing</span>
+          <strong class="stat-value" id="statMissing">0</strong>
+        </div>
+        <div class="stat-card stat-vague">
+          <span class="stat-label">Vague Terms</span>
+          <strong class="stat-value" id="statVague">0</strong>
+        </div>
+        <div class="stat-card stat-decisions">
+          <span class="stat-label">Open Decisions</span>
+          <strong class="stat-value" id="statDecisions">0</strong>
+        </div>
+      </div>
+
+      <!-- Split Workspace: Sticky Evidence Viewer + Classified Results -->
+      <div class="split-workspace">
+        <aside class="evidence-pane panel-card" aria-label="Original client request and evidence viewer">
+          <div class="pane-header">
+            <div>
+              <h3>Original Client Request</h3>
+              <p class="muted text-xs">Click any requirement or vague phrase to locate its exact quote here.</p>
+            </div>
+            <button type="button" id="highlightAllBtn" class="btn btn-chip btn-xs">Highlight All</button>
+          </div>
+          <div id="originalRequestViewer" class="source-viewer" tabindex="0"></div>
+          <div class="evidence-legend">
+            <span class="legend-item"><i class="dot dot-confirmed"></i> Confirmed evidence</span>
+            <span class="legend-item"><i class="dot dot-unclear"></i> Unclear / Vague</span>
+            <span class="legend-item"><i class="dot dot-active"></i> Selected quote</span>
+          </div>
+        </aside>
+
+        <div class="results-pane">
+          <div class="subtab-bar" role="tablist" aria-label="Analysis categories">
+            <button type="button" class="subtab active" data-subtab="all" role="tab" aria-selected="true">All Requirements</button>
+            <button type="button" class="subtab" data-subtab="Confirmed" role="tab" aria-selected="false">Confirmed</button>
+            <button type="button" class="subtab" data-subtab="Unclear" role="tab" aria-selected="false">Unclear</button>
+            <button type="button" class="subtab" data-subtab="Missing" role="tab" aria-selected="false">Missing</button>
+            <button type="button" class="subtab" data-subtab="vague" role="tab" aria-selected="false">Vague Language</button>
+            <button type="button" class="subtab" data-subtab="decisions" role="tab" aria-selected="false">Decisions</button>
+          </div>
+
+          <div id="analysisCardsContainer" class="cards-stack"></div>
+
+          <div class="pane-footer-cta">
+            <button type="button" class="btn btn-primary" id="goToClarifyBtn">
+              Continue to Clarification Q&amp;A →
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: CLARIFY GAPS (ROUND 3 IMPROVEMENT 3) -->
+    <section id="tab-clarify" class="tab-panel" aria-labelledby="nav-clarify">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Interactive Clarification Workflow</h2>
+            <p class="muted">Answer questions from client follow-ups. Sufficient answers automatically reclassify requirements and regenerate the brief &amp; checklist while preserving original client quotes.</p>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" id="copyQuestionsBtn" class="btn btn-secondary btn-sm">Copy Questions</button>
+            <button type="button" id="applyClarificationsBtn" class="btn btn-primary btn-sm">
+              Apply Answers &amp; Update Brief
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="priority-filters">
+            <button type="button" class="btn btn-chip active" data-prio="all">All Priorities</button>
+            <button type="button" class="btn btn-chip" data-prio="High">High</button>
+            <button type="button" class="btn btn-chip" data-prio="Medium">Medium</button>
+            <button type="button" class="btn btn-chip" data-prio="Low">Low</button>
+          </div>
+          <span id="clarifyProgressText" class="muted text-sm">0 of 0 resolved</span>
+        </div>
+
+        <div id="questionsList" class="cards-stack"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: BRIEF EDITOR -->
+    <section id="tab-brief" class="tab-panel" aria-labelledby="nav-brief">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Structured Project Brief</h2>
+            <p class="muted">Edit any section inline. Unresolved details remain clearly marked <strong>To be confirmed</strong>.</p>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" id="copyBriefBtn" class="btn btn-secondary btn-sm">Copy Brief</button>
+            <button type="button" id="downloadMdBtn" class="btn btn-secondary btn-sm">Download .md</button>
+            <button type="button" id="exportPdfBtn" class="btn btn-primary btn-sm">Export PDF</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <label class="toggle-check">
+            <input type="checkbox" id="briefConfirmedOnlyToggle" />
+            <span>Show confirmed &amp; clarified sections only</span>
+          </label>
+          <span class="muted text-xs">All exports use your latest saved edits.</span>
+        </div>
+
+        <div id="briefSectionsContainer" class="brief-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CHECKLIST -->
+    <section id="tab-checklist" class="tab-panel" aria-labelledby="nav-checklist">
+      <div class="panel-card">
+        <div class="panel-header">
+          <div>
+            <h2>Deliverables &amp; Confirmation Checklist</h2>
+            <p class="muted">Confirmed deliverables are separated from items still pending client confirmation.</p>
+          </div>
+          <div class="toolbar-actions">
+            <button type="button" id="copyChecklistBtn" class="btn btn-secondary btn-sm">Copy Checklist</button>
+            <button type="button" id="exportPdfFromCheckBtn" class="btn btn-primary btn-sm">Export Full PDF</button>
+          </div>
+        </div>
+
+        <div class="checklist-progress-row">
+          <span id="checklistProgressLabel" class="text-sm font-medium">0 / 0 completed</span>
+          <div class="progress-track flex-1"><div class="progress-fill" id="checklistProgressBar"></div></div>
+        </div>
+
+        <form id="addChecklistForm" class="add-task-row">
+          <input type="text" id="newTaskInput" class="input-field" placeholder="Add a custom deliverable or verification task…" maxlength="160" />
+          <select id="newTaskStatus" class="input-field select-compact" aria-label="Task status">
+            <option value="Confirmed">Confirmed</option>
+            <option value="Pending Confirmation">Pending Confirmation</option>
+          </select>
+          <button type="submit" class="btn btn-secondary btn-sm">Add Task</button>
+        </form>
+
+        <div id="checklistContainer" class="checklist-groups"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Engine Info Modal -->
+  <dialog id="engineModal" class="modal-dialog">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3>Analysis Engine Status</h3>
+        <button type="button" id="closeEngineModal" class="icon-btn" aria-label="Close dialog">&times;</button>
+      </div>
+      <div id="engineModalBody" class="modal-body"></div>
+    </div>
+  </dialog>
+
+  <footer class="footer container">
+    <span>BriefReady 2.0 · Evidence-Linked AI Requirement Clarification</span>
+    <span class="muted">Originals preserved · Unresolved fields marked <em>To be confirmed</em> · No permanent server storage</span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
